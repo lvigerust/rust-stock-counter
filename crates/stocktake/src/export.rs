@@ -4,7 +4,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Datelike as _, Local, Utc};
-use rust_xlsxwriter::{Color, ExcelDateTime, Format, FormatBorder, Workbook, Worksheet, XlsxError};
+use rust_xlsxwriter::{
+    Color, ExcelDateTime, Format, FormatAlign, FormatBorder, Workbook, Worksheet, XlsxError,
+};
 
 use crate::stock_list::column;
 use crate::{Product, Stocktake};
@@ -24,6 +26,16 @@ pub const DATE_COUNTED: &str = "Dato talt";
 
 /// Heads the column with a product's pick location when a counter moved it.
 pub const NEW_PICK_LOCATION: &str = "Ny plukklokasjon";
+
+/// Heads the column with what was counted at the pick location of a product
+/// split across locations.
+pub const PICK_LOCATION_QUANTITY: &str = "Antall i plukklokasjon";
+
+/// Heads, numbered from 1, the columns with a product's overflow locations.
+pub const OVERFLOW_LOCATION: &str = "Buffer";
+
+/// Heads the column after each overflow location with what was counted there.
+pub const OVERFLOW_QUANTITY: &str = "Antall";
 
 /// Which products the file lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +59,10 @@ impl Rows {
 /// The formats the sheets share.
 struct Formats {
     header: Format,
+    /// A header over a column of short codes.
+    header_centered: Format,
+    /// A short code, such as a location or an item number.
+    centered: Format,
     /// Highlights what's missing for an uncounted product.
     uncounted: Format,
     /// A day, as the counters write dates.
@@ -61,6 +77,11 @@ impl Formats {
             header: Format::new()
                 .set_bold()
                 .set_border_bottom(FormatBorder::Thin),
+            header_centered: Format::new()
+                .set_bold()
+                .set_border_bottom(FormatBorder::Thin)
+                .set_align(FormatAlign::Center),
+            centered: Format::new().set_align(FormatAlign::Center),
             uncounted: Format::new().set_background_color(Color::RGB(0xFFF2CC)),
             date: Format::new().set_num_format("dd.mm.yyyy"),
             moved: Format::new().set_font_color(Color::Red),
@@ -84,9 +105,10 @@ pub fn xlsx_path(path: &Path) -> PathBuf {
 }
 
 /// Writes the stock list in location order with the counted quantity, the
-/// difference, the day it was counted and any new pick location added.
-/// Uncounted products are marked and highlighted, and their difference is
-/// left empty, or left out with [`Rows::Counted`].
+/// difference, the day it was counted, what was counted at each location of
+/// a product split across them, and any new pick location added. Uncounted
+/// products are marked and highlighted, and their difference is left empty,
+/// or left out with [`Rows::Counted`].
 ///
 /// If any product was counted at overflow locations, a second sheet lists
 /// where its units were found, for updating its location in the business
@@ -104,14 +126,41 @@ pub fn write(stocktake: &Stocktake, rows: Rows, path: &Path) -> Result<(), XlsxE
     workbook.save(path)
 }
 
+/// A column's header, its width and whether it holds short codes to center.
+struct Column<'a> {
+    name: std::borrow::Cow<'a, str>,
+    width: f64,
+    centered: bool,
+}
+
+impl<'a> Column<'a> {
+    fn new(name: impl Into<std::borrow::Cow<'a, str>>, width: f64) -> Self {
+        Self {
+            name: name.into(),
+            width,
+            centered: false,
+        }
+    }
+
+    fn centered(mut self) -> Self {
+        self.centered = true;
+        self
+    }
+}
+
 fn write_header(
     sheet: &mut Worksheet,
-    columns: &[(&str, f64)],
+    columns: &[Column<'_>],
     formats: &Formats,
 ) -> Result<(), XlsxError> {
-    for (col, (name, width)) in (0u16..).zip(columns) {
-        sheet.write_string_with_format(0, col, *name, &formats.header)?;
-        sheet.set_column_width(col, *width)?;
+    for (col, column) in (0u16..).zip(columns) {
+        let format = if column.centered {
+            &formats.header_centered
+        } else {
+            &formats.header
+        };
+        sheet.write_string_with_format(0, col, &*column.name, format)?;
+        sheet.set_column_width(col, column.width)?;
     }
     sheet.set_freeze_panes(1, 0)?;
     Ok(())
@@ -154,34 +203,47 @@ fn write_counts(
     let sheet = workbook.add_worksheet();
     sheet.set_name("Varetelling")?;
 
-    // The stock list's own headers, so the file reads like the export it
-    // came from.
-    write_header(
-        sheet,
-        &[
-            (column::LOCATION, 12.0),
-            (column::ITEM_NUMBER, 12.0),
-            (column::NAME, 36.0),
-            (column::DESCRIPTION, 30.0),
-            (column::BARCODE, 16.0),
-            (column::SYSTEM_QUANTITY, 16.0),
-            ("Talt antall", 12.0),
-            ("Differanse", 12.0),
-            (DATE_COUNTED, 12.0),
-            (NEW_PICK_LOCATION, 18.0),
-        ],
-        formats,
-    )?;
-
-    let products = stocktake
+    let products: Vec<&Product> = stocktake
         .search("")
         .into_iter()
         .map(|id| stocktake.product(id))
-        .filter(|product| rows.includes(product));
+        .filter(|product| rows.includes(product))
+        .collect();
+    // Room for the product found at the most overflow locations.
+    let overflow_columns = products
+        .iter()
+        .map(|product| product.overflow_len())
+        .max()
+        .unwrap_or_default();
+
+    // The stock list's own headers, so the file reads like the export it
+    // came from.
+    let mut columns = vec![
+        Column::new(column::LOCATION, 12.0).centered(),
+        Column::new(column::ITEM_NUMBER, 12.0).centered(),
+        Column::new(column::NAME, 36.0),
+        Column::new(column::DESCRIPTION, 30.0),
+        Column::new(column::BARCODE, 16.0),
+        Column::new(column::SYSTEM_QUANTITY, 16.0),
+        Column::new("Talt antall", 12.0),
+        Column::new("Differanse", 12.0),
+        Column::new(DATE_COUNTED, 12.0),
+    ];
+    if overflow_columns > 0 {
+        columns.push(Column::new(PICK_LOCATION_QUANTITY, 20.0).centered());
+        for n in 1..=overflow_columns {
+            columns.push(Column::new(format!("{OVERFLOW_LOCATION} {n}"), 10.0).centered());
+            columns.push(Column::new(OVERFLOW_QUANTITY, 9.0).centered());
+        }
+    }
+    let new_pick_location_col = u16::try_from(columns.len()).unwrap_or(u16::MAX);
+    columns.push(Column::new(NEW_PICK_LOCATION, 18.0));
+    write_header(sheet, &columns, formats)?;
+
     for (row, product) in (1u32..).zip(products) {
         // The stock list's own; a move goes in the last column.
-        sheet.write_string(row, 0, product.listed_location())?;
-        sheet.write_string(row, 1, product.item_number())?;
+        sheet.write_string_with_format(row, 0, product.listed_location(), &formats.centered)?;
+        sheet.write_string_with_format(row, 1, product.item_number(), &formats.centered)?;
         sheet.write_string(row, 2, product.name())?;
         sheet.write_string(row, 3, product.description())?;
         sheet.write_string(row, 4, product.barcode())?;
@@ -197,8 +259,29 @@ fn write_counts(
             }
         }
         write_date(sheet, row, 8, product.latest_counted_at(), formats)?;
+        // A product found only at its pick location has it all in the
+        // counted quantity.
+        if product.overflow_len() > 0 {
+            match product.count_at(product.location()) {
+                Some(quantity) => {
+                    sheet.write_number_with_format(row, 9, quantity as f64, &formats.centered)?
+                }
+                None => {
+                    sheet.write_string_with_format(row, 9, UNCOUNTED_MARK, &formats.uncounted)?
+                }
+            };
+            for (col, (location, quantity)) in (10u16..).step_by(2).zip(product.overflow_counts()) {
+                sheet.write_string_with_format(row, col, location, &formats.centered)?;
+                sheet.write_number_with_format(row, col + 1, quantity as f64, &formats.centered)?;
+            }
+        }
         if is_moved(product) {
-            sheet.write_string_with_format(row, 9, product.location(), &formats.moved)?;
+            sheet.write_string_with_format(
+                row,
+                new_pick_location_col,
+                product.location(),
+                &formats.moved,
+            )?;
         }
     }
     Ok(())
@@ -219,12 +302,12 @@ fn write_locations(
     write_header(
         sheet,
         &[
-            (column::ITEM_NUMBER, 12.0),
-            (column::NAME, 36.0),
-            (column::LOCATION, 12.0),
-            ("Lokasjonstype", 16.0),
-            ("Talt antall", 12.0),
-            (DATE_COUNTED, 12.0),
+            Column::new(column::ITEM_NUMBER, 12.0),
+            Column::new(column::NAME, 36.0),
+            Column::new(column::LOCATION, 12.0),
+            Column::new("Lokasjonstype", 16.0),
+            Column::new("Talt antall", 12.0),
+            Column::new(DATE_COUNTED, 12.0),
         ],
         formats,
     )?;
@@ -409,8 +492,30 @@ mod tests {
         let locations = workbook.worksheet_range("Lokasjoner").unwrap();
         std::fs::remove_file(&path).ok();
 
-        // The main sheet has the totals.
+        // The main sheet has the totals, then each location's share.
         assert_eq!(counts.get((1, 6)), Some(&Data::Float(5.0)));
+        let cells = |row: usize| -> Vec<String> {
+            (9..13)
+                .map(|col| {
+                    counts
+                        .get((row, col))
+                        .map_or(String::new(), Data::to_string)
+                })
+                .collect()
+        };
+        assert_eq!(
+            cells(0),
+            [
+                PICK_LOCATION_QUANTITY,
+                "Buffer 1",
+                OVERFLOW_QUANTITY,
+                NEW_PICK_LOCATION
+            ]
+        );
+        assert_eq!(cells(1), ["3", "D2-1", "2", ""]);
+        // Found only at its pick location, so nothing to split.
+        assert_eq!(cells(2), ["", "", "", ""]);
+        assert_eq!(cells(3), [UNCOUNTED_MARK, "B1", "4", ""]);
         let rows: Vec<Vec<String>> = locations
             .rows()
             .skip(1)
