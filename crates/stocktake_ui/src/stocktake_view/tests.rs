@@ -482,6 +482,10 @@ fn the_export_alert_offers_to_leave_out_the_uncounted(cx: &mut TestAppContext) {
     counter.press("enter");
     counter.input("47");
     counter.press("enter");
+    counter.input(BURANO.0);
+    counter.press("enter");
+    counter.tab_to("mark-counted");
+    counter.press("space");
 
     let view = counter.view.clone();
     counter.step(|window, cx| view.update(cx, |view, cx| view.export_stocktake(window, cx)));
@@ -911,28 +915,30 @@ fn the_zero_stock_filter_hides_what_the_system_has_none_of(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
-fn ferdig_talt_marks_a_counted_product_finished(cx: &mut TestAppContext) {
+fn only_talt_marks_a_product_counted(cx: &mut TestAppContext) {
     use stocktake::CountState;
-    let mut counter = Counter::resume(cx, "finished");
+    let mut counter = Counter::resume(cx, "mark-counted");
 
-    // Uncounted, the button is there but can't be pressed: Tab passes it by.
+    // Nothing counted, the button is there but can't be pressed: Tab passes
+    // it by.
     counter.input(BURANO.0);
     counter.press("enter");
-    assert!(counter.find("finish-count").is_some());
+    assert!(counter.find("mark-counted").is_some());
     counter.press("tab");
-    assert!(!counter.is_focused("finish-count"));
+    assert!(!counter.is_focused("mark-counted"));
     counter.press("shift-tab");
+    // Saving a count doesn't mark the product counted.
     counter.input(BURANO.1);
     counter.press("enter");
-    assert_eq!(counter.state("152062"), CountState::Counted);
+    assert_eq!(counter.state("152062"), CountState::PartlyCounted);
 
-    // Counted, it marks the product finished and ends the count.
+    // The button marks it counted and ends the count.
     counter.input(BURANO.0);
     counter.press("enter");
-    counter.tab_to("finish-count");
+    counter.tab_to("mark-counted");
     counter.press("space");
     assert!(counter.find("count").is_none());
-    assert_eq!(counter.state("152062"), CountState::Finished);
+    assert_eq!(counter.state("152062"), CountState::Counted);
     assert!(counter.is_focused("search"));
 
     // Counting again leaves the mark alone; the same button removes it.
@@ -942,15 +948,12 @@ fn ferdig_talt_marks_a_counted_product_finished(cx: &mut TestAppContext) {
     counter.tab_to("add-count");
     counter.press("space");
     assert_eq!(counter.counted(BURANO.0), Some(50));
-    assert_eq!(counter.state("152062"), CountState::Finished);
+    assert_eq!(counter.state("152062"), CountState::Counted);
     counter.input(BURANO.0);
     counter.press("enter");
-    counter.tab_to("finish-count");
+    counter.tab_to("mark-counted");
     counter.press("space");
-    assert_eq!(counter.state("152062"), CountState::Counted);
-
-    // The status filter has a box for it.
-    assert!(counter.find("status-finished").is_some());
+    assert_eq!(counter.state("152062"), CountState::PartlyCounted);
 }
 
 #[gpui_kit::test]
@@ -1050,11 +1053,11 @@ fn the_count_dialog_keeps_its_buttons_inside_it(cx: &mut TestAppContext) {
     counter.input(BURANO.0);
     counter.press("enter");
 
-    // The footer lines up with the fields above it: Ferdig talt at their
-    // leading edge, Lagre at their trailing one.
+    // The footer lines up with the fields above it: Talt at their leading
+    // edge, Lagre at their trailing one.
     let field = counter.find("count").unwrap().bounds();
-    let finish = counter.find("finish-count").unwrap().bounds();
+    let mark_counted = counter.find("mark-counted").unwrap().bounds();
     let save = counter.find("save-count").unwrap().bounds();
-    assert_eq!(finish.left(), field.left());
+    assert_eq!(mark_counted.left(), field.left());
     assert_eq!(save.right(), field.right());
 }

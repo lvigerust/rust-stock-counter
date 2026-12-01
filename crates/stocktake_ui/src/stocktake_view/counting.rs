@@ -165,10 +165,10 @@ impl StocktakeView {
                     .ok();
                 }
             }),
-            on_finish: Rc::new({
+            on_mark_counted: Rc::new({
                 let view = view.clone();
-                move |finished, window, cx| {
-                    view.update(cx, |this, cx| this.finish_product(finished, window, cx))
+                move |counted, window, cx| {
+                    view.update(cx, |this, cx| this.mark_counted(counted, window, cx))
                         .ok();
                 }
             }),
@@ -244,9 +244,9 @@ impl StocktakeView {
         self.reveal_counted(id, cx);
     }
 
-    /// The Ferdig talt button in the count dialog: marks the product
-    /// finished, or unmarks it, and ends the count without recording one.
-    fn finish_product(&mut self, finished: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// The Talt button in the count dialog: marks the product counted, or
+    /// unmarks it, and ends the count without recording one.
+    fn mark_counted(&mut self, counted: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(open) = &mut self.open else {
             return;
         };
@@ -255,7 +255,7 @@ impl StocktakeView {
         };
         window.close_dialog(cx);
         open.session.update(cx, |session, cx| {
-            session.set_finished(count.product, finished, cx)
+            session.set_counted(count.product, counted, cx)
         });
         self.finish_count(window, cx);
         self.reveal_counted(count.product, cx);

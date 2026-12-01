@@ -75,10 +75,12 @@ pub struct Product {
     /// holds zero: a count of zero removes the location.
     #[serde(default)]
     overflow_counts: Vec<OverflowCount>,
-    /// Whether a counter has stopped looking for more units. Only means
-    /// anything once the product is counted.
+    /// Whether a counter has marked the product counted: every location
+    /// it's at has been. `None` in a save from before the mark was made by
+    /// hand, when a count at the pick location made a product counted;
+    /// [`Stocktake::new`] settles it from that when loading.
     #[serde(default)]
-    finished: bool,
+    counted: Option<bool>,
     /// The fields that never change, lower-cased once so a search doesn't
     /// lower-case every product on every keystroke. Not saved; [`Stocktake`]
     /// rebuilds it when loaded.
@@ -92,11 +94,10 @@ pub struct Product {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CountState {
     Uncounted,
-    /// Counted at overflow locations, but not yet at its pick location.
+    /// Counted at one or more locations, but not marked counted.
     PartlyCounted,
+    /// Marked counted by a counter.
     Counted,
-    /// Counted, and a counter has stopped looking for more units.
-    Finished,
 }
 
 /// Units counted at one location, and when.
@@ -186,7 +187,7 @@ impl Product {
             moved_location: None,
             pick_count: None,
             overflow_counts: Vec::new(),
-            finished: false,
+            counted: Some(false),
             search_key: String::new(),
         };
         product.refresh_search_key();
@@ -362,7 +363,7 @@ impl Product {
     /// the system quantity, and once the pick location is counted there's
     /// nothing left to expect.
     pub fn expected_at_pick_location(&self) -> Option<i64> {
-        if self.is_counted() {
+        if self.pick_count.is_some() {
             return None;
         }
         self.overflow_quantity()
@@ -393,40 +394,43 @@ impl Product {
     }
 
     /// What was counted at all its locations together, `None` until the
-    /// product is counted.
+    /// pick location is counted. Units found at overflow locations alone
+    /// don't make a quantity, so they can't hide a pick location nobody
+    /// checked. Once the product is marked counted, a pick location without
+    /// a count holds zero.
     pub fn counted_quantity(&self) -> Option<i64> {
-        self.pick_count.map(|pick_count| {
-            pick_count.quantity
-                + self
-                    .overflow_counts
-                    .iter()
-                    .map(|count| count.quantity)
-                    .sum::<i64>()
-        })
+        let pick = match self.pick_count {
+            Some(count) => count.quantity,
+            None if self.is_counted() => 0,
+            None => return None,
+        };
+        Some(
+            pick + self
+                .overflow_counts()
+                .map(|(_, quantity)| quantity)
+                .sum::<i64>(),
+        )
     }
 
-    /// Whether the product is counted: its pick location has been, if only
-    /// as zero. Units found at overflow locations alone don't make it
-    /// counted, so they can't hide a pick location nobody checked.
+    /// Whether a counter has marked the product counted. Entering a count
+    /// never does: only the counter knows whether units are still waiting
+    /// at a location nobody has counted yet.
     pub fn is_counted(&self) -> bool {
-        self.pick_count.is_some()
+        self.counted == Some(true)
     }
 
-    /// Whether a counter has marked the product finished: counted, and not
-    /// worth looking for more units of.
-    pub fn is_finished(&self) -> bool {
-        self.finished && self.is_counted()
+    /// Whether anything has been counted at any of its locations.
+    pub fn has_counts(&self) -> bool {
+        self.pick_count.is_some() || !self.overflow_counts.is_empty()
     }
 
     pub fn count_state(&self) -> CountState {
-        if self.is_finished() {
-            CountState::Finished
-        } else if self.is_counted() {
+        if self.is_counted() {
             CountState::Counted
-        } else if self.overflow_counts.is_empty() {
-            CountState::Uncounted
-        } else {
+        } else if self.has_counts() {
             CountState::PartlyCounted
+        } else {
+            CountState::Uncounted
         }
     }
 
@@ -594,7 +598,8 @@ pub struct Stocktake {
 }
 
 /// A stocktake as saved. Loading goes through [`Stocktake::new`] so the
-/// products' search keys, which aren't saved, are rebuilt.
+/// products' search keys, which aren't saved, are rebuilt, and a save from
+/// before products were marked counted by hand keeps the ones it counted.
 #[derive(Deserialize)]
 struct SavedStocktake {
     products: Vec<Product>,
@@ -610,6 +615,8 @@ impl Stocktake {
     pub fn new(mut products: Vec<Product>) -> Self {
         for product in &mut products {
             product.refresh_search_key();
+            let counted_before = product.pick_count.is_some();
+            product.counted.get_or_insert(counted_before);
         }
         Self { products }
     }
@@ -638,6 +645,12 @@ impl Stocktake {
 
     pub fn counted_len(&self) -> usize {
         self.products.iter().filter(|p| p.is_counted()).count()
+    }
+
+    /// Products with anything counted at any of their locations, whether
+    /// or not they're marked counted.
+    pub fn with_counts_len(&self) -> usize {
+        self.products.iter().filter(|p| p.has_counts()).count()
     }
 
     /// Products not counted yet, partly counted ones included.
@@ -686,10 +699,10 @@ impl Stocktake {
         self.products[id.0].pick_listed_location(location)
     }
 
-    /// Marks a product finished, or unmarks it. Means nothing until the
-    /// product is counted.
-    pub fn set_finished(&mut self, id: ProductId, finished: bool) {
-        self.products[id.0].finished = finished;
+    /// Marks a product counted, or unmarks it. Counting it again leaves
+    /// the mark alone.
+    pub fn set_counted(&mut self, id: ProductId, counted: bool) {
+        self.products[id.0].counted = Some(counted);
     }
 
     /// A location as the counter typed it, spelled the way it should be
@@ -947,6 +960,7 @@ mod tests {
     fn filter_hides_products_by_count_state() {
         let mut stocktake = stocktake();
         stocktake.set_count(ProductId(0), "", 33);
+        stocktake.set_counted(ProductId(0), true);
         stocktake.set_count(ProductId(1), "D2-1", 2);
         assert_eq!(stocktake.state_len(CountState::Counted), 1);
         assert_eq!(stocktake.state_len(CountState::PartlyCounted), 1);
@@ -1043,13 +1057,51 @@ mod tests {
     #[test]
     fn counting_zero_counts() {
         let mut stocktake = stocktake();
-        assert_eq!(stocktake.counted_len(), 0);
         stocktake.set_count(ProductId(3), "", 0);
-        assert_eq!(stocktake.counted_len(), 1);
         assert_eq!(stocktake.product(ProductId(3)).difference(), Some(0));
         stocktake.set_count(ProductId(0), "", 30);
         assert_eq!(stocktake.product(ProductId(0)).difference(), Some(-3));
-        assert_eq!(stocktake.uncounted_len(), 2);
+    }
+
+    #[test]
+    fn only_the_counter_marks_a_product_counted() {
+        let mut stocktake = stocktake();
+        let id = ProductId(1);
+        // Counted at its pick location, it may still be waiting elsewhere.
+        stocktake.set_count(id, "C4-7", 40);
+        assert!(!stocktake.product(id).is_counted());
+        assert_eq!(
+            stocktake.product(id).count_state(),
+            CountState::PartlyCounted
+        );
+        assert_eq!(stocktake.product(id).difference(), Some(-9));
+        assert_eq!(stocktake.counted_len(), 0);
+
+        stocktake.set_counted(id, true);
+        assert_eq!(stocktake.product(id).count_state(), CountState::Counted);
+        assert_eq!(stocktake.counted_len(), 1);
+        assert_eq!(stocktake.uncounted_len(), 3);
+        assert_eq!(stocktake.with_counts_len(), 1);
+
+        // Counting again leaves the mark alone; unmarking removes it.
+        stocktake.set_count(id, "D2-1", 1);
+        assert_eq!(stocktake.product(id).count_state(), CountState::Counted);
+        stocktake.set_counted(id, false);
+        assert_eq!(
+            stocktake.product(id).count_state(),
+            CountState::PartlyCounted
+        );
+    }
+
+    #[test]
+    fn marked_counted_without_a_pick_count_holds_zero_there() {
+        let mut stocktake = stocktake();
+        let id = ProductId(1);
+        stocktake.set_count(id, "D2-1", 5);
+        assert_eq!(stocktake.product(id).counted_quantity(), None);
+        stocktake.set_counted(id, true);
+        assert_eq!(stocktake.product(id).counted_quantity(), Some(5));
+        assert_eq!(stocktake.product(id).difference(), Some(-44));
     }
 
     #[test]
@@ -1112,10 +1164,11 @@ mod tests {
         assert_eq!(product.expected_at_pick_location(), Some(44));
         assert_eq!(stocktake.counted_len(), 0);
 
-        // Zero at the pick location counts it.
+        // Zero at the pick location is a count there, but the counter
+        // still marks the product counted.
         stocktake.set_count(id, "C4-7", 0);
         let product = stocktake.product(id);
-        assert_eq!(product.count_state(), CountState::Counted);
+        assert_eq!(product.count_state(), CountState::PartlyCounted);
         assert_eq!(product.expected_at_pick_location(), None);
         assert_eq!(product.counted_quantity(), Some(5));
         assert_eq!(
@@ -1282,35 +1335,6 @@ mod tests {
         assert!(stocktake.pick_listed_location(id, "A1"));
         assert_eq!(stocktake.product(id).location(), "A1");
         assert_eq!(stocktake.product(id).listed_location(), "A1");
-    }
-
-    #[test]
-    fn finished_is_a_state_of_counted_products() {
-        let mut stocktake = stocktake();
-        let id = ProductId(1);
-        // Unmarked and uncounted, the mark means nothing.
-        stocktake.set_finished(id, true);
-        assert!(!stocktake.product(id).is_finished());
-        assert_eq!(stocktake.product(id).count_state(), CountState::Uncounted);
-
-        stocktake.set_count(id, "C4-7", 48);
-        assert_eq!(stocktake.product(id).count_state(), CountState::Finished);
-        assert!(stocktake.product(id).is_counted());
-        assert_eq!(stocktake.counted_len(), 1);
-        assert_eq!(stocktake.state_len(CountState::Finished), 1);
-        assert_eq!(stocktake.state_len(CountState::Counted), 0);
-
-        // Counting again leaves the mark alone; unmarking removes it.
-        stocktake.set_count(id, "D2-1", 1);
-        assert_eq!(stocktake.product(id).count_state(), CountState::Finished);
-        stocktake.set_finished(id, false);
-        assert_eq!(stocktake.product(id).count_state(), CountState::Counted);
-
-        let mut filter = Filter::default();
-        filter.set_state_shown(CountState::Counted, false);
-        assert_eq!(stocktake.search_filtered("", &filter).len(), 3);
-        stocktake.set_finished(id, true);
-        assert_eq!(stocktake.search_filtered("", &filter).len(), 4);
     }
 
     #[test]

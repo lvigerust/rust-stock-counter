@@ -63,13 +63,13 @@ To accept the system quantity as the counted quantity for a product after checki
 _Avoid_: Approve, verify
 
 **Uncounted**:
-A product whose pick location nobody has confirmed or overwritten yet. A product counted as zero is counted, not uncounted.
+A product with nothing counted at any of its locations.
 _Avoid_: Pending, open, missing
 
 **Partly counted**:
-An uncounted product with units counted at one or more overflow locations. It's counted once its pick location is, if only as zero.
+A product with something counted at one or more of its locations that no counter has marked counted yet. Entering a count, even at the pick location, never makes a product counted.
 _Avoid_: Delvis talt, in progress
 
-**Finished**:
-A counted product a counter has marked as no longer worth looking for more units of, usually because its difference is close enough to accept. It can still be counted again.
-_Avoid_: Ferdig talt, done, closed, approved, locked
+**Counted**:
+A product a counter has marked as counted at every location it's at. Only a counter marks it, since only they know whether units are waiting somewhere not yet counted. A pick location without a count holds zero once the product is counted. It can still be counted again.
+_Avoid_: Talt, finished, done, closed, approved, locked

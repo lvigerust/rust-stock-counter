@@ -73,9 +73,9 @@ impl Session {
         self.save(cx);
     }
 
-    /// Marks a product finished, or unmarks it, and saves at once.
-    pub fn set_finished(&mut self, id: ProductId, finished: bool, cx: &mut Context<Self>) {
-        self.stocktake.set_finished(id, finished);
+    /// Marks a product counted, or unmarks it, and saves at once.
+    pub fn set_counted(&mut self, id: ProductId, counted: bool, cx: &mut Context<Self>) {
+        self.stocktake.set_counted(id, counted);
         self.save(cx);
     }
 

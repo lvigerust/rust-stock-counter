@@ -52,15 +52,15 @@ impl StocktakeView {
             .open
             .as_ref()
             .map(|open| open.session.read(cx).stocktake())
-            .filter(|stocktake| stocktake.counted_len() > 0)
-            .map(|stocktake| (stocktake.counted_len(), stocktake.len()));
-        let Some((counted, total)) = in_progress else {
+            .filter(|stocktake| stocktake.with_counts_len() > 0)
+            .map(|stocktake| (stocktake.with_counts_len(), stocktake.len()));
+        let Some((with_counts, total)) = in_progress else {
             self.read_stock_list(source, window, cx);
             return;
         };
 
         let description: SharedString = format!(
-            "{counted} av {total} varer er talt. En ny vareliste starter en ny varetelling, og tellingen som pågår forkastes."
+            "Det er registrert antall på {with_counts} av {total} varer. En ny vareliste starter en ny varetelling, og tellingen som pågår forkastes."
         )
         .into();
         // Choosing a file needs more input; a given file doesn't.

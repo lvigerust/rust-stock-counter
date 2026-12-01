@@ -105,4 +105,20 @@ mod tests {
         assert_eq!(product.count_at("A1"), Some(4));
         assert_eq!(product.counted_quantity(), Some(4));
     }
+
+    #[test]
+    fn a_save_from_before_marking_keeps_its_counted_products() {
+        let saved = r#"{"products":[
+            {"item_number":"1","name":"Vare","location":"A1","barcode":"",
+             "system_quantity":5,"counted_quantity":4,"finished":true},
+            {"item_number":"2","name":"Vare","location":"A2","barcode":"",
+             "system_quantity":5,"overflow_counts":[{"location":"B1","quantity":2}]}]}"#;
+        let mut stocktake: Stocktake = serde_json::from_str(saved).unwrap();
+        let ids: Vec<_> = stocktake.products().map(|(id, _)| id).collect();
+        assert!(stocktake.product(ids[0]).is_counted());
+        assert!(!stocktake.product(ids[1]).is_counted());
+        // Settled once: a count at the pick location no longer marks it.
+        stocktake.set_count(ids[1], "A2", 3);
+        assert!(!stocktake.product(ids[1]).is_counted());
+    }
 }

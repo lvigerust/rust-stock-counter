@@ -60,7 +60,7 @@ pub(crate) enum Save {
 /// What the dialog's buttons and keys do.
 pub(crate) type Callback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(crate) type SaveCallback = Rc<dyn Fn(Save, bool, &mut Window, &mut App)>;
-pub(crate) type FinishCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+pub(crate) type MarkCountedCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub(crate) type PickCallback = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 /// What the dialog hands back to whoever opened it. Each closes the dialog
@@ -69,8 +69,8 @@ pub(crate) struct CountActions {
     /// Enter and the save buttons: the kind of save, and whether the typed
     /// location should become the pick location.
     pub on_save: SaveCallback,
-    /// The Ferdig talt button: whether the product is now finished.
-    pub on_finish: FinishCallback,
+    /// The Talt button: whether the product is now marked counted.
+    pub on_mark_counted: MarkCountedCallback,
     /// One of the locations the stock list also listed the product at was
     /// picked as its pick location.
     pub on_pick_listed: PickCallback,
@@ -92,8 +92,9 @@ pub(crate) struct CountActions {
 /// asks. Checked, the pick location's count moves there too, so that's the
 /// count Enter adds to.
 ///
-/// A counted product can be marked finished, or unmarked, with a button of
-/// its own, and a product the stock list listed at several locations offers
+/// Saving a count never marks the product counted: units may still wait at
+/// a location nobody has counted. A button of its own marks it, or unmarks
+/// it, once something is counted, and a product the stock list listed at several locations offers
 /// the ones not picked at import, so the choice can be undone.
 pub(crate) fn open(
     product: Product,
@@ -115,7 +116,7 @@ pub(crate) fn open(
         .collect();
     let CountActions {
         on_save,
-        on_finish,
+        on_mark_counted,
         on_pick_listed,
         on_cancel,
     } = actions;
@@ -161,21 +162,16 @@ pub(crate) fn open(
                 true
             }
         };
-        let finished = product.is_finished();
-        let finish_button = {
-            let on_finish = on_finish.clone();
-            Button::new("finish-count")
+        let counted = product.is_counted();
+        let mark_counted_button = {
+            let on_mark_counted = on_mark_counted.clone();
+            Button::new("mark-counted")
                 .outline()
-                .icon(IconName::CheckCheck)
-                .label(if finished {
-                    "Angre ferdig talt"
-                } else {
-                    "Ferdig talt"
-                })
-                // Finished says nobody is looking for more units, which
-                // means nothing until the pick location has a number.
-                .disabled(!product.is_counted())
-                .on_click(move |_, window, cx| on_finish(!finished, window, cx))
+                .icon(IconName::CircleCheck)
+                .label(if counted { "Angre talt" } else { "Talt" })
+                // Nothing counted anywhere yet, there's nothing to mark.
+                .disabled(!counted && !product.has_counts())
+                .on_click(move |_, window, cx| on_mark_counted(!counted, window, cx))
         };
         let muted = cx.theme().muted_foreground;
 
@@ -261,7 +257,7 @@ pub(crate) fn open(
                     .gap_3()
                     // Apart from the saves, at the leading edge: it ends the
                     // count rather than recording one.
-                    .child(finish_button)
+                    .child(mark_counted_button)
                     // A spacer, not an auto margin: the footer is
                     // `justify_end`, and GPUI's layout gives the free space
                     // to both, which pushes the saves out past the dialog.

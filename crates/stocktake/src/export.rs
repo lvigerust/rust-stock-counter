@@ -42,8 +42,8 @@ pub const OVERFLOW_QUANTITY: &str = "Antall";
 pub enum Rows {
     /// Every product, the uncounted ones marked.
     All,
-    /// Only counted products. A partly counted product is uncounted, so its
-    /// overflow counts are left out with it.
+    /// Only products marked counted. A partly counted product isn't, so its
+    /// counts are left out with it.
     Counted,
 }
 
@@ -427,6 +427,8 @@ mod tests {
         stocktake.set_count(ids[2], "B1", 4);
         stocktake.set_count(ids[3], "A4", 1);
         stocktake.set_count(ids[3], "C1", 1);
+        stocktake.set_counted(ids[0], true);
+        stocktake.set_counted(ids[3], true);
 
         let path = std::env::temp_dir().join(format!(
             "stocktake-export-counted-{}.xlsx",

@@ -36,11 +36,11 @@ Until now the stocktake has been done on paper, and before that in a spreadsheet
 - An item number on more than one line (66 products in `data/complete-stock-list.xlsx`, always at different locations) becomes one product whose system quantity is the lines' sum. Before the import finishes, a dialog lists the lines for each such product, and the person importing picks which location is its pick location; the app doesn't suggest one. The other lines' locations stay on the product, and any counter can later make one of them the pick location from the count dialog, which undoes the choice. Importing the file again asks again.
 
 - Discontinued (`Utgått`) products are included and counted like any other product. Their status isn't shown.
-- Importing while a stocktake is in progress shows a warning that the current stocktake will be discarded (e.g. "31/43 counted"). Confirming starts a fresh stocktake. Only one stocktake exists at a time.
+- Importing while a stocktake is in progress shows a warning that the current stocktake will be discarded, with how many products have counts (e.g. "31 of 43"). Confirming starts a fresh stocktake. Only one stocktake exists at a time.
 
 ## Counting screen
 
-- The whole stock list as a table: location, item number, name with the description on a muted line under it, system quantity (columns H, C, D and E, N), then counted quantity, difference, and whether the product is counted, uncounted or finished.
+- The whole stock list as a table: location, item number, name with the description on a muted line under it, system quantity (columns H, C, D and E, N), then counted quantity, difference, and whether the product is uncounted, partly counted or counted.
 - The location column shows the pick location. A product counted at overflow locations shows how many after it, e.g. `C4-7 +2`, and its counted quantity is the total across all its locations.
 - Two columns are hidden until they're switched on in the columns menu. **Bufferlokasjon** lists each overflow location, and is headed **Bufferlokasjoner** once a product has more than one; sorted, it goes by the first overflow location. **Buffer** is what was counted at the overflow locations together. Either way, products without an overflow location sort last.
 - The aisle filter goes by pick location only. An aisle that's a letter is labelled «Reol A»; the others are labelled as the location starts (`DL`, `Tilbehør`, `Pakkedisk`), and `D` and `DL` are separate aisles.
@@ -54,7 +54,7 @@ Until now the stocktake has been done on paper, and before that in a spreadsheet
 
 ### Differences
 
-- The mode menu atop the sidebar (or Cmd/Ctrl-2) switches the main pane to **Differanse**: a table of the counted products whose counted quantity differs from the system quantity, in walking order. Uncounted and partly counted products have no difference yet and aren't listed.
+- The mode menu atop the sidebar (or Cmd/Ctrl-2) switches the main pane to **Differanse**: a table of the counted products whose counted quantity differs from the system quantity, in walking order. A product whose pick location has a count is listed whether or not it's marked counted; one counted only at overflow locations has no difference yet and isn't.
 - It shows the stock list's columns without Status, and sorts the same way: by difference, the largest surplus or shortfall comes first.
 - Picking a product opens its count dialog, so a difference can be counted again. One that now matches leaves the list.
 - With nothing listed, it says so, and how many products are still uncounted.
@@ -79,15 +79,16 @@ Until now the stocktake has been done on paper, and before that in a spreadsheet
 - The pick location can be replaced at any time. What was counted there moves with it, and is added to anything already counted at the new location as an overflow location, so the counted quantity stays the same. With the box checked, the dialog offers **Erstatt** and **Legg til** against that count.
 - A moved pick location is used everywhere in the app: the table's location column, sorting, search and the aisle filter. Typing the stock list's location with the box checked moves it back.
 - Focus then returns to the search field for the next scan.
-- A product is **uncounted** until its pick location has been confirmed or overwritten. A product counted as zero is counted, so an empty pick shelf is recorded by counting zero there.
-- A product counted only at overflow locations is **partly counted** ("Delvis talt"): it has its own status in the table and its own checkbox in the sidebar's status filter, but it has no counted quantity or difference yet, and it's grouped with the uncounted products in the progress indicator and the export warning. Counting its pick location makes it counted.
+- A product is **uncounted** ("Ikke talt") until something is counted at one of its locations.
+- A product with counts that the counter hasn't marked counted is **partly counted** ("Delvis talt"). Saving a count never marks a product counted: units may still be waiting at a location nobody has counted, and only the counter knows. It has its own status in the table and its own checkbox in the sidebar's status filter, and it's grouped with the uncounted products in the progress indicator, the export warning and **Bare talte**. Once its pick location has a count, it shows a counted quantity and a difference; counted only at overflow locations, it has neither yet.
 - A product that came from several stock-list lines shows the locations that weren't picked at import, and the counter can make one of them the pick location instead. What was counted at the old pick location moves with it, as with any move.
 
-### Finishing a product
+### Marking a product counted
 
-- A counted product can be marked **finished** ("Ferdig talt") with a button in the count dialog. It means the counter has stopped looking for more units, usually because the difference is within what they believe can be right. The app never marks a product finished on its own.
-- Finished is a status of its own in the table and the status filter, so the products that are counted but not finished are one checkbox away.
-- A finished product stays editable. Counting it again leaves the mark alone; the same button removes it.
+- A product with any count can be marked **counted** ("Talt") with a button in the count dialog, once every location it's at has been counted. The app never marks a product counted on its own.
+- Marked counted without a count at its pick location, the pick location holds zero.
+- A counted product stays editable. Counting it again leaves the mark alone; the same button ("Angre talt") removes it.
+- Importing while a stocktake has counts warns before discarding it, whether or not any product is marked counted.
 
 ### Counting a product again
 
@@ -100,6 +101,7 @@ Until now the stocktake has been done on paper, and before that in a spreadsheet
 - Every confirm or overwrite is saved immediately, stamped with the time it was saved. No save button.
 - Reopening the app resumes the stocktake in progress.
 - A stocktake saved before counts were kept per location resumes with each counted quantity at the product's pick location.
+- A stocktake saved before products were marked counted by hand resumes with every product counted at its pick location marked counted. Its finished marks are dropped: finished products were counted, so they stay counted.
 
 ## Export
 
@@ -130,5 +132,4 @@ Until now the stocktake has been done on paper, and before that in a spreadsheet
 - **Showing overflow locations in the table.** The `C4-7 +2` hint is a stopgap. Check whether gpui-kit has a component that suits showing a product's locations better.
 - **Importing results.** Whether the business system can import stocktake results directly, which would make a matching export format worthwhile.
 - **Exporting a merged duplicate.** A product merged from several stock-list lines is one row in the export. How the line that wasn't picked is reported, so it can be cleared in the business system, is open.
-- **Reviewing finished products.** Whether a lead goes through the finished products and approves them. Nothing is built for it until asked.
 - **Several counters at one location.** Counts from two counters at the same location are added together (Q3). What the count dialog shows while another counter's count is arriving, and whether "replace" can replace a count someone else just made, is worked out in the iPad app.

@@ -215,7 +215,6 @@ impl StocktakeView {
         let open = self.open.as_ref()?;
         let stocktake = open.session.read(cx).stocktake();
         let states = [
-            (CountState::Finished, "status-finished"),
             (CountState::Counted, "status-counted"),
             (CountState::PartlyCounted, "status-partly-counted"),
             (CountState::Uncounted, "status-uncounted"),
