@@ -16,6 +16,9 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
 cp target/release/varetelling "$app/Contents/MacOS/varetelling"
 cp crates/varetelling/Info.plist "$app/Contents/Info.plist"
+# Finder and the Dock show the icon Info.plist names in CFBundleIconFile.
+# scripts/make-icons.py draws it.
+cp crates/varetelling/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 
 pkgid="$(cargo pkgid -p varetelling)"
 version="${pkgid##*[#@]}"

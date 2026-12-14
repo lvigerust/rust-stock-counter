@@ -25,8 +25,8 @@ fn embed_info_plist(manifest_dir: &Path) {
 }
 
 /// Explorer and the taskbar show an executable's first icon resource, and
-/// GPUI loads the same one for the window. `icon.ico` is the red logo,
-/// padded to a square, at the sizes Windows asks for (16 to 256 pixels).
+/// GPUI loads the same one for the window. `scripts/make-icons.py` draws
+/// `icon.ico` from the logo.
 fn embed_windows_icon(manifest_dir: &Path) {
     let icon = manifest_dir.join("icon.ico");
     println!("cargo:rerun-if-changed={}", icon.display());

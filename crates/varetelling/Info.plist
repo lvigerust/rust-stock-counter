@@ -8,6 +8,8 @@
 	<string>Scala Bad</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.vigerust.scala-bad</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleExecutable</key>
 	<string>varetelling</string>
 	<key>CFBundlePackageType</key>
