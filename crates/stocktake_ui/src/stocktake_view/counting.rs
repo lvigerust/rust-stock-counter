@@ -269,6 +269,56 @@ impl StocktakeView {
         self.reveal_counted(count.product, cx);
     }
 
+    /// The bar's Merk som talt: asks before marking every partly counted
+    /// product the table shows counted. The products are taken now, so the
+    /// alert marks the ones its title counts.
+    pub(super) fn confirm_mark_shown_counted(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let ids: Rc<[ProductId]> = open.shown_partly_counted(cx).into();
+        let title: SharedString = match ids.len() {
+            0 => return,
+            1 => "Merke 1 delvis talt vare som talt?".into(),
+            len => format!("Merke {len} delvis talte varer som talt?").into(),
+        };
+        let view = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |dialog, _, cx| {
+            let (view, ids) = (view.clone(), ids.clone());
+            dialog
+                .alert_frame(cx)
+                .title(title.clone())
+                .description(
+                    "Gjelder de delvis talte varene i tabellen nå. \
+                     En plukklokasjon uten telling får 0.",
+                )
+                .footer(AlertActions::new("Merk som talt").cancel("Avbryt"))
+                .on_ok(move |_, window, cx| {
+                    view.update(cx, |this, cx| this.mark_all_counted(&ids, window, cx))
+                        .ok();
+                    true
+                })
+        });
+    }
+
+    /// Marks `ids` counted, all saved at once, and puts focus back in the
+    /// search for the next scan.
+    fn mark_all_counted(&mut self, ids: &[ProductId], window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        open.session
+            .update(cx, |session, cx| session.mark_all_counted(ids, cx));
+        // A filter on Delvis talt now leaves them out.
+        open.refresh_rows(cx);
+        self.focus_search(window, cx);
+        cx.notify();
+    }
+
     /// A buffer location's × in the count dialog: its count is removed and
     /// saved, and the count goes on, so it can be made again at the right
     /// location. Returns the product as it now stands, for the dialog.

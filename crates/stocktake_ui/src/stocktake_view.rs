@@ -40,13 +40,13 @@ use gpui_kit::{
     Focusable, Pixels, Subscription, Task,
 };
 use stocktake::{
-    Filter, ProductId,
+    CountState, Filter, ProductId,
     recent::{self, RecentStockLists},
     settings, store,
 };
 use ui::{
-    Dropdown, DropdownButton, DropdownItem, DropdownMenu, Spacing, WindowBar, WindowBarItem,
-    prelude::*,
+    Button, Dropdown, DropdownButton, DropdownItem, DropdownMenu, Spacing, WindowBar,
+    WindowBarItem, prelude::*,
 };
 
 use crate::{
@@ -165,6 +165,17 @@ impl OpenStocktake {
             // Row indices now point at different products.
             table.clear_selection(cx);
         });
+    }
+
+    /// The partly counted products among those the search and the filter
+    /// leave: what [`StocktakeView::confirm_mark_shown_counted`] marks.
+    fn shown_partly_counted(&self, cx: &App) -> Vec<ProductId> {
+        let stocktake = self.session.read(cx).stocktake();
+        stocktake
+            .search_filtered(&self.query(cx), &self.filter)
+            .into_iter()
+            .filter(|&id| stocktake.product(id).count_state() == CountState::PartlyCounted)
+            .collect()
     }
 
     /// Lists the counted products that differ, after a count changed them.
@@ -464,6 +475,7 @@ impl StocktakeView {
                                             .min_w_0()
                                             .child(Self::render_search(&open.search, cx)),
                                     )
+                                    .children(Self::render_mark_shown_counted(open, cx))
                                     .child(Self::render_columns_menu(open, cx)),
                             )
                         },
@@ -568,6 +580,32 @@ impl StocktakeView {
                             }),
                     ),
             )
+    }
+
+    /// Beside the search, the same height, while the table shows partly
+    /// counted products: marks all of them counted, after asking. For a
+    /// large count made away from the pick locations, where filtering to
+    /// Delvis talt and marking each product would take a long time.
+    fn render_mark_shown_counted(
+        open: &OpenStocktake,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let len = open.shown_partly_counted(cx).len();
+        if len == 0 {
+            return None;
+        }
+        Some(
+            Button::new("mark-shown-counted")
+                .outline()
+                .small()
+                .h(SEARCH_HEIGHT)
+                .icon(IconName::CircleCheck)
+                .label(format!("Merk {len} som talt…"))
+                .tooltip("Merker de delvis talte varene i tabellen som talt")
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.confirm_mark_shown_counted(window, cx)
+                })),
+        )
     }
 
     /// Beside the search, the same height: which of the table's columns to

@@ -129,6 +129,7 @@ search Enter ──► find_product ──► Stocktake::lookup
 count dialog Enter ──► save_count ─┬─ text is a listed barcode ─► take_scan_from_quantity: close, count that product next
                                    └─ a quantity ─► Session::record_count (saves) ──► finish_count ──► reveal_counted
 buffer row × ──► remove_overflow_count ──► Session::record_count at 0 (saves) ──► dialog stays open, redrawn
+bar's Merk N som talt… ──► confirm_mark_shown_counted (alert) ──► mark_all_counted ──► Session::mark_all_counted (saves once)
 Escape / Avbryt ──► dismiss_count ──► finish_count (nothing saved)
 ```
 
@@ -250,7 +251,7 @@ Errors are never only logged: each reaches the counter in the window.
 | --- | --- | --- |
 | Domain | `crates/stocktake/src/*.rs` | Import of the sample export and of generated workbooks (header order, numbers as text, blank rows, missing columns, bad quantities, empty, missing/damaged/unsupported files), search order, lookup, aisles, export, saving, damaged saves, recent list |
 | Model | `crates/stocktake_ui/src/session.rs` | A count is saved at once; a failed save keeps the count, marks it unsaved and emits `SaveFailed` |
-| UI integration | `crates/stocktake_ui/src/stocktake_view/tests.rs` | The real window, headless: importing a workbook (rejected, then accepted, saved and remembered); scan → count → saved → back to search; counts at overflow locations adding up, replacing and moving the pick location; removing a buffer count with its × in the dialog; a scan into the count dialog; cancelling; Tab skipping a disabled Lagre; Tab reaching the welcome's rows, and passing a missing recent file by; hiding and showing the sidebar by click, shortcut and keyboard; the mode menu and shortcuts switching the pane and moving focus off the search; the differences listing and counting again; the columns menu hiding and showing columns |
+| UI integration | `crates/stocktake_ui/src/stocktake_view/tests.rs` | The real window, headless: importing a workbook (rejected, then accepted, saved and remembered); scan → count → saved → back to search; counts at overflow locations adding up, replacing and moving the pick location; removing a buffer count with its × in the dialog; marking the partly counted products shown counted together, after an alert; a scan into the count dialog; cancelling; Tab skipping a disabled Lagre; Tab reaching the welcome's rows, and passing a missing recent file by; hiding and showing the sidebar by click, shortcut and keyboard; the mode menu and shortcuts switching the pane and moving focus off the search; the differences listing and counting again; the columns menu hiding and showing columns |
 | Pure helpers | `count_dialog.rs`, `product_table.rs`, `path_display.rs`, `ui/src/styles/spacing.rs` | Quantity parsing, uncounted-last sorting, folder display, the spacing scale |
 
 Run everything with `cargo test --workspace`; a plain `cargo test` only runs the default member (the shell). The UI tests use gpui-kit's `test-support` feature, enabled for `stocktake_ui`'s tests. gpui-kit's own components register themselves for it; a row of our own that the tests look up, such as a `ui::DropdownItem`, calls `.test_support()`, which does nothing in normal builds. `.github/workflows/ci.yml` runs the same formatting, Clippy and test commands on every push.

@@ -79,6 +79,14 @@ impl Session {
         self.save(cx);
     }
 
+    /// Marks each of `ids` counted, and saves once for all of them.
+    pub fn mark_all_counted(&mut self, ids: &[ProductId], cx: &mut Context<Self>) {
+        for &id in ids {
+            self.stocktake.set_counted(id, true);
+        }
+        self.save(cx);
+    }
+
     /// Makes one of the locations the stock list listed a product at its
     /// pick location, undoing the choice made at import, and saves at once.
     pub fn pick_listed_location(&mut self, id: ProductId, location: &str, cx: &mut Context<Self>) {

@@ -1052,6 +1052,46 @@ fn only_talt_marks_a_product_counted(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_partly_counted_products_shown_are_marked_counted_together(cx: &mut TestAppContext) {
+    use stocktake::CountState;
+    let mut counter = Counter::resume(cx, "mark-shown-counted");
+    // Nothing partly counted, nothing to mark.
+    assert!(counter.find("mark-shown-counted").is_none());
+
+    for (barcode, quantity) in [(BURANO.0, "40"), (VENETO.0, "2")] {
+        counter.input(barcode);
+        counter.press("enter");
+        counter.input(quantity);
+        counter.press("enter");
+    }
+    // Filtered to Delvis talt, as after a large count.
+    counter.click("status-uncounted");
+    assert_eq!(counter.rows(), 2);
+    assert!(counter.find("mark-shown-counted").is_some());
+
+    // The alert slides in, so its buttons are reached from the keyboard.
+    let press = |counter: &mut Counter, button: &'static str| {
+        counter.tab_to(button);
+        counter.press("space");
+    };
+
+    // Avbryt marks nothing.
+    counter.click("mark-shown-counted");
+    press(&mut counter, "close");
+    assert_eq!(counter.state("152062"), CountState::PartlyCounted);
+
+    // Confirming marks both, and leaves the uncounted product alone.
+    counter.click("mark-shown-counted");
+    press(&mut counter, "alert-confirm");
+    assert!(counter.find("alert-confirm").is_none());
+    assert_eq!(counter.state("152062"), CountState::Counted);
+    assert_eq!(counter.state("150766"), CountState::Counted);
+    assert_eq!(counter.state(COMO), CountState::Uncounted);
+    assert!(counter.find("mark-shown-counted").is_none());
+    assert!(counter.is_focused("search"));
+}
+
+#[gpui_kit::test]
 fn an_ambiguous_search_opens_nothing(cx: &mut TestAppContext) {
     let mut counter = Counter::resume(cx, "ambiguous");
     // Both names and the description hold an "o".
