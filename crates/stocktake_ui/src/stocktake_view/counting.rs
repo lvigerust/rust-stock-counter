@@ -10,7 +10,7 @@ use gpui_kit::component::{
     notification::Notification,
     table::TableState,
 };
-use stocktake::{Lookup, ProductId};
+use stocktake::{Lookup, Product, ProductId};
 use ui::{AlertActions, StyledDialog as _, prelude::*};
 
 use super::{Count, Mode, StocktakeView};
@@ -181,6 +181,14 @@ impl StocktakeView {
                     .ok();
                 }
             }),
+            on_remove_overflow: Rc::new({
+                let view = view.clone();
+                move |location, _, cx| {
+                    view.update(cx, |this, cx| this.remove_overflow_count(location, cx))
+                        .ok()
+                        .flatten()
+                }
+            }),
             on_cancel: Rc::new(move |window, cx| {
                 view.update(cx, |this, cx| this.dismiss_count(window, cx))
                     .ok();
@@ -259,6 +267,22 @@ impl StocktakeView {
         });
         self.finish_count(window, cx);
         self.reveal_counted(count.product, cx);
+    }
+
+    /// A buffer location's × in the count dialog: its count is removed and
+    /// saved, and the count goes on, so it can be made again at the right
+    /// location. Returns the product as it now stands, for the dialog.
+    fn remove_overflow_count(&mut self, location: &str, cx: &mut Context<Self>) -> Option<Product> {
+        let open = self.open.as_ref()?;
+        let id = open.count.as_ref()?.product;
+        // Zero at a buffer location removes it.
+        open.session.update(cx, |session, cx| {
+            session.record_count(id, location, 0, false, cx)
+        });
+        open.refresh_rows(cx);
+        open.refresh_differences(cx);
+        cx.notify();
+        Some(open.session.read(cx).stocktake().product(id).clone())
     }
 
     /// One of the locations the stock list also listed the product at was

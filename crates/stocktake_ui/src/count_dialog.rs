@@ -5,7 +5,10 @@
 //! caller's, passed in as callbacks, so this module knows nothing about the
 //! view that opens it.
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use gpui_kit::ClickEvent;
 use gpui_kit::component::{
@@ -62,6 +65,7 @@ pub(crate) type Callback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(crate) type SaveCallback = Rc<dyn Fn(Save, bool, &mut Window, &mut App)>;
 pub(crate) type MarkCountedCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub(crate) type PickCallback = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+pub(crate) type RemoveCallback = Rc<dyn Fn(&str, &mut Window, &mut App) -> Option<Product>>;
 
 /// What the dialog hands back to whoever opened it. Each closes the dialog
 /// itself once it's done, so the dialog never acts on a stale product.
@@ -74,6 +78,10 @@ pub(crate) struct CountActions {
     /// One of the locations the stock list also listed the product at was
     /// picked as its pick location.
     pub on_pick_listed: PickCallback,
+    /// A buffer location's × button: its count is removed, and the product
+    /// comes back as it now stands, for the dialog to show. `None` if the
+    /// count had already ended.
+    pub on_remove_overflow: RemoveCallback,
     /// Escape or Avbryt closed the dialog.
     pub on_cancel: Callback,
 }
@@ -96,6 +104,10 @@ pub(crate) struct CountActions {
 /// a location nobody has counted. A button of its own marks it, or unmarks
 /// it, once something is counted, and a product the stock list listed at several locations offers
 /// the ones not picked at import, so the choice can be undone.
+///
+/// Each buffer location lists its count beside a button that removes it,
+/// for a count that went to the wrong location. The dialog stays open, so
+/// the count can be made again where it belongs.
 pub(crate) fn open(
     product: Product,
     location: Entity<InputState>,
@@ -118,13 +130,18 @@ pub(crate) fn open(
         on_save,
         on_mark_counted,
         on_pick_listed,
+        on_remove_overflow,
         on_cancel,
     } = actions;
+    // Removing a buffer count changes the product while the dialog is open.
+    let product = Rc::new(RefCell::new(product));
     // The checkbox's state, kept while it's hidden so it comes back as the
     // counter left it.
     let moves_pick_location = Rc::new(Cell::new(false));
 
     window.open_dialog(cx, move |dialog, window, cx| {
+        let shown = product.clone();
+        let product = product.borrow();
         // Built again every frame, so the buttons follow the typing.
         let valid = parse_quantity(&input.read(cx).value()).is_some();
         let typed_location = location.read(cx).value();
@@ -213,7 +230,12 @@ pub(crate) fn open(
                         ))
                     })
                     .when(product.overflow_len() > 0, |this| {
-                        this.child(location_counts("Buffer", product.overflow_counts()))
+                        this.child(overflow_counts(
+                            &product,
+                            &shown,
+                            &input,
+                            &on_remove_overflow,
+                        ))
                     })
                     .when(!other_listed.is_empty(), |this| {
                         this.child(listed_locations(&other_listed, &on_pick_listed))
@@ -320,6 +342,55 @@ fn location_counts<'a>(
                     span: 1,
                 })),
         )
+}
+
+/// The buffer locations counted at, each beside its count and a button that
+/// removes it. Removing one shows the product as it now stands in `shown`,
+/// and puts focus back in the quantity field, as the button is gone.
+fn overflow_counts(
+    product: &Product,
+    shown: &Rc<RefCell<Product>>,
+    input: &Entity<InputState>,
+    on_remove: &RemoveCallback,
+) -> impl IntoElement {
+    Field::new()
+        .label("Buffer")
+        .child(DescriptionList::new().bordered(false).columns(1).children(
+            product.overflow_counts().map(|(location, quantity)| {
+                let remove = {
+                    let (shown, input, on_remove) =
+                        (shown.clone(), input.clone(), on_remove.clone());
+                    let location = location.to_string();
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        if let Some(product) = on_remove(&location, window, cx) {
+                            *shown.borrow_mut() = product;
+                        }
+                        input.update(cx, |input, cx| input.focus(window, cx));
+                        window.refresh();
+                    }
+                };
+                let label = or_dash(location);
+                DescriptionItem::Item {
+                    label: label.clone().into(),
+                    value: h_flex()
+                        .justify_between()
+                        .gap_2()
+                        .child(quantity.to_string())
+                        .child(
+                            Button::new(format!("remove-overflow:{location}"))
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Close)
+                                .accessibility_label(format!("Fjern tellingen på {label}"))
+                                .tooltip("Fjern tellingen")
+                                .on_click(remove),
+                        )
+                        .into_any_element()
+                        .into(),
+                    span: 1,
+                }
+            }),
+        ))
 }
 
 /// The locations the stock list also listed the product at, each a button

@@ -273,6 +273,54 @@ fn counts_at_overflow_locations_add_up(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_buffer_count_can_be_removed_from_the_dialog(cx: &mut TestAppContext) {
+    let mut counter = Counter::resume(cx, "remove-overflow");
+    counter.input(BURANO.0);
+    counter.press("enter");
+    counter.input("40");
+    counter.press("enter");
+    // Six counted at the wrong buffer location.
+    counter.input(BURANO.0);
+    counter.press("enter");
+    counter.press("shift-tab");
+    counter.press("secondary-a");
+    counter.input("D2-1");
+    counter.press("tab");
+    counter.press("tab");
+    counter.input("6");
+    counter.press("enter");
+    assert_eq!(counter.counted(BURANO.0), Some(46));
+
+    // Its × removes it, without retyping the location, and the dialog
+    // stays open with focus back in the quantity.
+    counter.input(BURANO.0);
+    counter.press("enter");
+    assert!(counter.find("remove-overflow:D2-1").is_some());
+    for _ in 0..4 {
+        counter.press("shift-tab");
+        if counter.is_focused("remove-overflow:D2-1") {
+            break;
+        }
+    }
+    assert!(counter.is_focused("remove-overflow:D2-1"));
+    counter.press("space");
+    assert_eq!(counter.counted(BURANO.0), Some(40));
+    assert!(counter.find("remove-overflow:D2-1").is_none());
+    assert!(counter.is_focused("count"));
+
+    // The count goes on at the right location.
+    counter.press("shift-tab");
+    counter.press("secondary-a");
+    counter.input("D2-2");
+    counter.press("tab");
+    counter.press("tab");
+    counter.input("6");
+    counter.press("enter");
+    assert!(counter.find("count").is_none());
+    assert_eq!(counter.counted(BURANO.0), Some(46));
+}
+
+#[gpui_kit::test]
 fn a_count_can_move_the_pick_location(cx: &mut TestAppContext) {
     let mut counter = Counter::resume(cx, "move-pick");
     let location = |counter: &mut Counter| {
