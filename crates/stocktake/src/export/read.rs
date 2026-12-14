@@ -104,8 +104,7 @@ pub fn read(path: &Path) -> Result<Stocktake, ReadError> {
     // day stands for every location.
     let days = workbook
         .worksheet_range(LOCATIONS_SHEET)
-        .map(|range| LocationDays::read(&range))
-        .unwrap_or_default();
+        .map_or_default(|range| LocationDays::read(&range));
 
     let mut rows = range.rows();
     let header = rows.next().ok_or(ReadError::Empty)?;
