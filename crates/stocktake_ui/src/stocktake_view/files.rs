@@ -1,5 +1,6 @@
 //! Getting stock lists in and results out: importing (chosen, dropped or
-//! opened again from the recent ones), and exporting to Excel.
+//! opened again from the recent ones), exporting to Excel, and going on
+//! from what was exported.
 //!
 //! Files are read and written on the background executor, so a large or
 //! slow file never stalls the window; the results come back to the view.
@@ -39,11 +40,42 @@ pub(super) enum ImportSource {
     File(PathBuf),
 }
 
+/// What kind of file an import reads.
+#[derive(Clone, Copy)]
+enum Import {
+    /// The stock list from the business system, starting a new stocktake.
+    StockList,
+    /// A counted stock list exported before, to go on from.
+    CountedStockList,
+}
+
 impl StocktakeView {
     /// Starts a new stocktake from a stock list, first asking before
     /// discarding one that has counts in it.
     pub(super) fn import_stock_list(
         &mut self,
+        source: ImportSource,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.import(Import::StockList, source, window, cx);
+    }
+
+    /// Goes on from a counted stock list exported before, first asking
+    /// before discarding a stocktake that has counts in it. It isn't one of
+    /// the recent stock lists, since opening one of those starts afresh.
+    pub(super) fn import_counted_stock_list(
+        &mut self,
+        source: ImportSource,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.import(Import::CountedStockList, source, window, cx);
+    }
+
+    fn import(
+        &mut self,
+        kind: Import,
         source: ImportSource,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -55,12 +87,16 @@ impl StocktakeView {
             .filter(|stocktake| stocktake.with_counts_len() > 0)
             .map(|stocktake| (stocktake.with_counts_len(), stocktake.len()));
         let Some((with_counts, total)) = in_progress else {
-            self.read_stock_list(source, window, cx);
+            self.choose_file(kind, source, window, cx);
             return;
         };
 
+        let replaces_it = match kind {
+            Import::StockList => "En ny vareliste starter en ny varetelling",
+            Import::CountedStockList => "En importert telling erstatter den",
+        };
         let description: SharedString = format!(
-            "Det er registrert antall på {with_counts} av {total} varer. En ny vareliste starter en ny varetelling, og tellingen som pågår forkastes."
+            "Det er registrert antall på {with_counts} av {total} varer. {replaces_it}, og tellingen som pågår forkastes."
         )
         .into();
         // Choosing a file needs more input; a given file doesn't.
@@ -79,7 +115,7 @@ impl StocktakeView {
                 .footer(AlertActions::new(ok_text).danger().cancel("Avbryt"))
                 .on_ok(move |_, window, cx| {
                     view.update(cx, |this, cx| {
-                        this.read_stock_list(source.clone(), window, cx)
+                        this.choose_file(kind, source.clone(), window, cx)
                     })
                     .ok();
                     true
@@ -87,15 +123,16 @@ impl StocktakeView {
         });
     }
 
-    fn read_stock_list(
+    fn choose_file(
         &mut self,
+        kind: Import,
         source: ImportSource,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let prompt = match source {
             ImportSource::File(path) => {
-                self.read_file(path, window, cx);
+                self.read_file(kind, path, window, cx);
                 return;
             }
             ImportSource::Choose => cx.prompt_for_paths(PathPromptOptions {
@@ -113,26 +150,71 @@ impl StocktakeView {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            this.update_in(cx, |this, window, cx| this.read_file(path, window, cx))
-                .ok();
+            this.update_in(cx, |this, window, cx| {
+                this.read_file(kind, path, window, cx)
+            })
+            .ok();
         })
         .detach();
     }
 
-    /// Reads the stock list off the UI thread, then starts the stocktake.
+    /// Reads the file off the UI thread, then starts the stocktake.
     /// Replaces any read still under way, so the last file chosen wins.
-    fn read_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let stock_list = cx.background_spawn({
-            let path = path.clone();
-            async move { stock_list::read(&path) }
+    fn read_file(
+        &mut self,
+        kind: Import,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.import_task = Some(match kind {
+            Import::StockList => {
+                let stock_list = cx.background_spawn({
+                    let path = path.clone();
+                    async move { stock_list::read(&path) }
+                });
+                cx.spawn_in(window, async move |this, cx| {
+                    let stock_list = stock_list.await;
+                    this.update_in(cx, |this, window, cx| {
+                        this.finish_import(path, stock_list, window, cx)
+                    })
+                    .ok();
+                })
+            }
+            Import::CountedStockList => {
+                let stocktake = cx.background_spawn(async move { export::read(&path) });
+                cx.spawn_in(window, async move |this, cx| {
+                    let stocktake = stocktake.await;
+                    this.update_in(cx, |this, window, cx| {
+                        this.finish_counted_import(stocktake, window, cx)
+                    })
+                    .ok();
+                })
+            }
         });
-        self.import_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let stock_list = stock_list.await;
-            this.update_in(cx, |this, window, cx| {
-                this.finish_import(path, stock_list, window, cx)
-            })
-            .ok();
-        }));
+    }
+
+    /// Opens the stocktake read from a counted stock list, saved at once;
+    /// or says why it couldn't be read.
+    fn finish_counted_import(
+        &mut self,
+        stocktake: Result<Stocktake, export::ReadError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match stocktake {
+            Ok(stocktake) => self.open_new_stocktake(stocktake, window, cx),
+            Err(error) => {
+                let description: SharedString = read_error_message(&error).into();
+                window.open_alert_dialog(cx, move |dialog, _, cx| {
+                    dialog
+                        .alert_frame(cx)
+                        .title("Tellingen kunne ikke importeres")
+                        .description(description.clone())
+                        .footer(AlertActions::new("OK"))
+                });
+            }
+        }
     }
 
     /// Starts a new stocktake from what was read, once any product the
@@ -176,14 +258,23 @@ impl StocktakeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let stocktake = Stocktake::new(products);
+        self.open_new_stocktake(Stocktake::new(products), window, cx);
+        self.unavailable.remove(&path);
+        self.recent.add(path);
+        self.save_recent();
+    }
+
+    /// Opens `stocktake` for counting in place of any other, saved at once.
+    fn open_new_stocktake(
+        &mut self,
+        stocktake: Stocktake,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let session = cx.new(|_| Session::new(stocktake, self.store_path.clone()));
         self.open_stocktake(session.clone(), window, cx);
         // After opening, so a failed save is reported like any other.
         session.update(cx, |session, cx| session.save(cx));
-        self.unavailable.remove(&path);
-        self.recent.add(path);
-        self.save_recent();
     }
 
     /// Asks which of its locations is the pick location for every product
@@ -517,5 +608,34 @@ fn import_error_message(error: &ImportError) -> String {
             stock_list::column::SYSTEM_QUANTITY
         ),
         ImportError::Empty => "Varelisten inneholder ingen varer.".into(),
+    }
+}
+
+/// Why a counted stock list couldn't be imported, in the counter's words.
+fn read_error_message(error: &export::ReadError) -> String {
+    use export::ReadError;
+    match error {
+        ReadError::NotFound => {
+            "Filen finnes ikke lenger. Den kan være flyttet eller slettet.".into()
+        }
+        ReadError::UnsupportedFormat => {
+            "Filen er ikke en Excel-fil. Velg en telling som er eksportert fra appen.".into()
+        }
+        ReadError::Unreadable(reason) => format!("Filen kunne ikke leses: {reason}"),
+        ReadError::MissingColumns(columns) => format!(
+            "Filen ser ikke ut som en eksportert telling. Den mangler kolonnene {}.",
+            columns.join(", ")
+        ),
+        ReadError::InvalidQuantity { row, column, value } => {
+            format!("Rad {row} har «{value}» i {column}, som ikke er et helt antall.")
+        }
+        ReadError::InvalidStatus { row, value } => format!(
+            "Rad {row} har «{value}» i {}. Den må være «{}», «{}» eller «{}».",
+            export::STATUS,
+            export::COUNTED_MARK,
+            export::PARTLY_COUNTED_MARK,
+            export::UNCOUNTED_MARK
+        ),
+        ReadError::Empty => "Filen inneholder ingen varer.".into(),
     }
 }

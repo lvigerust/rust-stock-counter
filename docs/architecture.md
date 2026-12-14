@@ -18,6 +18,7 @@ This desktop app is where the design is worked out, not the product the counters
 6. **Count.** A scan types into the search; Enter runs `Stocktake::lookup`, selects the row and opens the count dialog (`count_dialog.rs`). Enter in the dialog calls `Session::record_count`, which saves to disk. Focus then returns to an empty search, and the counted row scrolls into view and flashes (`stocktake_view/counting.rs`).
 7. **Check.** Cmd/Ctrl-2, or the menu atop the sidebar, switches the main pane to the differences (`stocktake_view/mode.rs`): a second table of the counted products whose counted quantity differs from the system quantity. Picking one counts it again; once it matches, it leaves the table.
 8. **Export.** Cmd/Ctrl-E writes a snapshot through `stocktake::export::write`, again in the background.
+9. **Go on from an export.** The welcome's "Importer telling", or Fil → Importer telling…, reads an exported file back with `stocktake::export::read` and opens it for counting (`import_counted_stock_list` in `stocktake_view/files.rs`). The export's Status column says which products were marked counted. An imported file doesn't join the recent list, since a recent file is read as a stock list.
 
 ## Crates
 

@@ -1,4 +1,7 @@
-//! Writes the counted stock list for entering adjustments into the business system.
+//! Writes the counted stock list for entering adjustments into the business
+//! system, and reads it back so a stocktake can go on from it.
+
+mod read;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -9,9 +12,36 @@ use rust_xlsxwriter::{
 };
 
 use crate::stock_list::column;
-use crate::{Product, Stocktake};
+use crate::{CountState, Product, Stocktake};
 
-/// Written in place of a counted quantity for uncounted products.
+pub use read::{ReadError, read};
+
+/// The name of the sheet with one row per product.
+pub const COUNTS_SHEET: &str = "Varetelling";
+
+/// The name of the sheet with one row per location of a product split
+/// across locations.
+pub const LOCATIONS_SHEET: &str = "Lokasjoner";
+
+/// Heads the column with a product's counted quantity.
+pub const COUNTED_QUANTITY: &str = "Talt antall";
+
+/// Heads the column with a product's difference.
+pub const DIFFERENCE: &str = "Differanse";
+
+/// Heads the column with how far a product has been counted, so a
+/// stocktake read back from the file knows which products were marked
+/// counted.
+pub const STATUS: &str = "Status";
+
+/// Written in the status column for a product marked counted.
+pub const COUNTED_MARK: &str = "Talt";
+
+/// Written in the status column for a partly counted product.
+pub const PARTLY_COUNTED_MARK: &str = "Delvis talt";
+
+/// Written in place of a counted quantity for uncounted products, and in the
+/// status column for them.
 pub const UNCOUNTED_MARK: &str = "Ikke talt";
 
 /// Marks a location on the locations sheet as the product's pick location.
@@ -36,6 +66,15 @@ pub const OVERFLOW_LOCATION: &str = "Buffer";
 
 /// Heads the column after each overflow location with what was counted there.
 pub const OVERFLOW_QUANTITY: &str = "Antall";
+
+/// What the status column says for a product in `state`.
+fn status_mark(state: CountState) -> &'static str {
+    match state {
+        CountState::Uncounted => UNCOUNTED_MARK,
+        CountState::PartlyCounted => PARTLY_COUNTED_MARK,
+        CountState::Counted => COUNTED_MARK,
+    }
+}
 
 /// Which products the file lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,7 +144,7 @@ pub fn xlsx_path(path: &Path) -> PathBuf {
 }
 
 /// Writes the stock list in location order with the counted quantity, the
-/// difference, the day it was counted, what was counted at each location of
+/// difference, the day it was counted, its count state, what was counted at each location of
 /// a product split across them, and any new pick location added. Uncounted
 /// products are marked and highlighted, and their difference is left empty,
 /// or left out with [`Rows::Counted`].
@@ -201,7 +240,7 @@ fn write_counts(
     formats: &Formats,
 ) -> Result<(), XlsxError> {
     let sheet = workbook.add_worksheet();
-    sheet.set_name("Varetelling")?;
+    sheet.set_name(COUNTS_SHEET)?;
 
     let products: Vec<&Product> = stocktake
         .search("")
@@ -225,9 +264,10 @@ fn write_counts(
         Column::new(column::DESCRIPTION, 30.0),
         Column::new(column::BARCODE, 16.0),
         Column::new(column::SYSTEM_QUANTITY, 16.0),
-        Column::new("Talt antall", 12.0),
-        Column::new("Differanse", 12.0),
+        Column::new(COUNTED_QUANTITY, 12.0),
+        Column::new(DIFFERENCE, 12.0),
         Column::new(DATE_COUNTED, 12.0),
+        Column::new(STATUS, 12.0),
     ];
     if overflow_columns > 0 {
         columns.push(Column::new(PICK_LOCATION_QUANTITY, 20.0).centered());
@@ -259,18 +299,19 @@ fn write_counts(
             }
         }
         write_date(sheet, row, 8, product.latest_counted_at(), formats)?;
+        sheet.write_string(row, 9, status_mark(product.count_state()))?;
         // A product found only at its pick location has it all in the
         // counted quantity.
         if product.overflow_len() > 0 {
             match product.count_at(product.location()) {
                 Some(quantity) => {
-                    sheet.write_number_with_format(row, 9, quantity as f64, &formats.centered)?
+                    sheet.write_number_with_format(row, 10, quantity as f64, &formats.centered)?
                 }
                 None => {
-                    sheet.write_string_with_format(row, 9, UNCOUNTED_MARK, &formats.uncounted)?
+                    sheet.write_string_with_format(row, 10, UNCOUNTED_MARK, &formats.uncounted)?
                 }
             };
-            for (col, (location, quantity)) in (10u16..).step_by(2).zip(product.overflow_counts()) {
+            for (col, (location, quantity)) in (11u16..).step_by(2).zip(product.overflow_counts()) {
                 sheet.write_string_with_format(row, col, location, &formats.centered)?;
                 sheet.write_number_with_format(row, col + 1, quantity as f64, &formats.centered)?;
             }
@@ -298,7 +339,7 @@ fn write_locations(
     formats: &Formats,
 ) -> Result<(), XlsxError> {
     let sheet = workbook.add_worksheet();
-    sheet.set_name("Lokasjoner")?;
+    sheet.set_name(LOCATIONS_SHEET)?;
     write_header(
         sheet,
         &[
@@ -306,7 +347,7 @@ fn write_locations(
             Column::new(column::NAME, 36.0),
             Column::new(column::LOCATION, 12.0),
             Column::new("Lokasjonstype", 16.0),
-            Column::new("Talt antall", 12.0),
+            Column::new(COUNTED_QUANTITY, 12.0),
             Column::new(DATE_COUNTED, 12.0),
         ],
         formats,
@@ -398,18 +439,27 @@ mod tests {
         assert_eq!(range.get((1, 6)), Some(&Data::Float(7.0)));
         assert_eq!(range.get((1, 7)), Some(&Data::Float(2.0)));
         assert_eq!(excel_days(range.get((1, 8))), Some(today_as_excel_days()));
+        // Counted, but not marked counted.
+        assert_eq!(
+            range.get((1, 9)),
+            Some(&Data::String(PARTLY_COUNTED_MARK.to_string()))
+        );
         // Not moved, so the last column is empty.
-        assert!(range.get((1, 9)).is_none_or(|cell| *cell == Data::Empty));
+        assert!(range.get((1, 10)).is_none_or(|cell| *cell == Data::Empty));
 
         assert_eq!(
             range.get((2, 6)),
             Some(&Data::String(UNCOUNTED_MARK.to_string()))
         );
         assert!(range.get((2, 8)).is_none_or(|cell| *cell == Data::Empty));
+        assert_eq!(
+            range.get((2, 9)),
+            Some(&Data::String(UNCOUNTED_MARK.to_string()))
+        );
 
         // The stock list's location stays; the move is its own column.
         assert_eq!(range.get((3, 0)), Some(&Data::String("A3".to_string())));
-        assert_eq!(range.get((3, 9)), Some(&Data::String("B1".to_string())));
+        assert_eq!(range.get((3, 10)), Some(&Data::String("B1".to_string())));
         // Nothing was found off its pick location, so there's no second sheet.
         assert_eq!(workbook.sheet_names().len(), 1);
     }
@@ -497,7 +547,7 @@ mod tests {
         // The main sheet has the totals, then each location's share.
         assert_eq!(counts.get((1, 6)), Some(&Data::Float(5.0)));
         let cells = |row: usize| -> Vec<String> {
-            (9..13)
+            (10..14)
                 .map(|col| {
                     counts
                         .get((row, col))

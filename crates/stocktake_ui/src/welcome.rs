@@ -12,7 +12,7 @@ use gpui_kit::component::{alert::Alert, kbd::Kbd};
 use ui::{RowButton, SectionHeading, Spacing, prelude::*};
 
 use crate::{
-    CONTEXT, ImportStockList,
+    CONTEXT, ImportCountedStockList, ImportStockList,
     path_display::{file_name, folder},
 };
 
@@ -23,11 +23,12 @@ const STAGGER: Duration = Duration::from_millis(70);
 type OpenRecent = Rc<dyn Fn(&Path, &mut Window, &mut App)>;
 
 /// The logo over short lists of ways to start, like Zed's welcome:
-/// open a stock list, drop one on the window, or reopen a recent one.
+/// open a stock list, drop one on the window, go on from a counted stock
+/// list exported before, or reopen a recent stock list.
 ///
 /// Importing is the owner's job; this only asks for it: through
-/// [`ImportStockList`], the same action as the menu shortcut, or the
-/// owner's handler for a recent stock list.
+/// [`ImportStockList`] or [`ImportCountedStockList`], the same actions as
+/// the menu bar's, or the owner's handler for a recent stock list.
 #[derive(IntoElement)]
 pub(crate) struct Welcome {
     resume_error: Option<SharedString>,
@@ -113,8 +114,9 @@ impl RenderOnce for Welcome {
     }
 }
 
-/// "Kom i gang": opening a stock list, and a reminder that dropping one on
-/// the window works too. The whole window accepts the drop.
+/// "Kom i gang": opening a stock list, a reminder that dropping one on the
+/// window works too, and going on from an exported count. The whole window
+/// accepts the drop, but only of a stock list.
 fn render_start(window: &mut Window, cx: &mut App) -> impl IntoElement {
     let muted = cx.theme().muted_foreground;
     let shortcut = Kbd::binding_for_action(&ImportStockList, Some(CONTEXT), window)
@@ -125,9 +127,17 @@ fn render_start(window: &mut Window, cx: &mut App) -> impl IntoElement {
     .map(|row| row_content(row, IconName::FolderOpen, "Åpne fil", cx))
     .children(shortcut.map(|kbd| div().text_color(muted).child(kbd)));
 
-    section("Kom i gang", cx).child(open).child(
-        row_content(h_flex(), IconName::FileDown, "Eller dra filen hit", cx).text_color(muted),
-    )
+    let resume = RowButton::new("import-counted", |_, window, cx| {
+        window.dispatch_action(Box::new(ImportCountedStockList), cx)
+    })
+    .map(|row| row_content(row, IconName::ClipboardList, "Importer telling", cx));
+
+    section("Kom i gang", cx)
+        .child(open)
+        .child(
+            row_content(h_flex(), IconName::FileDown, "Eller dra filen hit", cx).text_color(muted),
+        )
+        .child(resume)
 }
 
 /// "Nylig åpnet": the stock lists imported before, each with the folder

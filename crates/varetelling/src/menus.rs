@@ -3,8 +3,8 @@
 
 use gpui_kit::{App, Menu, MenuItem};
 use stocktake_ui::{
-    APP_NAME, ExportStocktake, FocusSearch, ImportStockList, OpenSettings, ShowCounting,
-    ShowDifferences, ToggleSidebar,
+    APP_NAME, ExportStocktake, FocusSearch, ImportCountedStockList, ImportStockList, OpenSettings,
+    ShowCounting, ShowDifferences, ToggleSidebar,
 };
 
 use crate::Quit;
@@ -20,6 +20,7 @@ pub fn init(cx: &mut App) {
         ]),
         Menu::new("Fil").items([
             MenuItem::action("Importer vareliste…", ImportStockList),
+            MenuItem::action("Importer telling…", ImportCountedStockList),
             MenuItem::action("Eksporter telling…", ExportStocktake),
             MenuItem::separator(),
             MenuItem::action("Søk", FocusSearch),

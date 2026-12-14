@@ -428,6 +428,48 @@ fn importing_a_stock_list_starts_a_saved_stocktake(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn importing_a_counted_stock_list_goes_on_from_it(cx: &mut TestAppContext) {
+    let store = store_path("import-counted");
+    let dir = store.parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // What an earlier stocktake exported: Burano counted and marked,
+    // Veneto partly counted, Como not counted.
+    let mut earlier = stocktake();
+    let burano = earlier.product_matching_exactly(BURANO.0).unwrap();
+    let veneto = earlier.product_matching_exactly(VENETO.0).unwrap();
+    earlier.set_count(burano, "C4-7", 47);
+    earlier.set_counted(burano, true);
+    earlier.set_count(veneto, "E1", 2);
+    let exported = dir.join("Varetelling.xlsx");
+    stocktake::export::write(&earlier, stocktake::export::Rows::All, &exported).unwrap();
+
+    let mut counter = Counter::open(cx, store.clone());
+    let view = counter.view.clone();
+    counter.step(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.import_counted_stock_list(ImportSource::File(exported.clone()), window, cx)
+        })
+    });
+
+    assert!(counter.is_focused("search"));
+    assert_eq!(counter.state("152062"), stocktake::CountState::Counted);
+    assert_eq!(
+        counter.state("150766"),
+        stocktake::CountState::PartlyCounted
+    );
+    assert_eq!(counter.state(COMO), stocktake::CountState::Uncounted);
+    assert_eq!(counter.counted(BURANO.0), Some(47));
+    // Saved at once, but not among the recent stock lists, which open
+    // afresh.
+    let saved = store::load(&store).unwrap().unwrap();
+    let id = saved.product_matching_exactly(BURANO.0).unwrap();
+    assert_eq!(saved.product(id).counted_quantity(), Some(47));
+    let recent = recent::load(&recent::path_beside(&store)).unwrap();
+    assert_eq!(recent.iter().next(), None);
+}
+
+#[gpui_kit::test]
 fn the_discard_alert_cancels_and_confirms_with_its_buttons(cx: &mut TestAppContext) {
     let mut counter = Counter::resume(cx, "discard-alert");
     counter.input(BURANO.0);
@@ -533,6 +575,8 @@ fn tab_reaches_the_welcome_buttons(cx: &mut TestAppContext) {
     counter.press("tab");
     assert!(counter.is_focused("import-first"));
     counter.press("tab");
+    assert!(counter.is_focused("import-counted"));
+    counter.press("tab");
     assert!(counter.is_focused(id));
 }
 
@@ -548,6 +592,7 @@ fn a_missing_recent_stock_list_is_kept_but_cannot_be_opened(cx: &mut TestAppCont
     assert!(counter.find(id).is_some());
     counter.press("tab");
     counter.press("tab");
+    counter.press("tab");
     assert!(!counter.is_focused(id));
     let recent = recent::load(&recent::path_beside(&path)).unwrap();
     assert_eq!(recent.iter().next(), Some(stock_list.as_path()));
@@ -557,6 +602,8 @@ fn a_missing_recent_stock_list_is_kept_but_cannot_be_opened(cx: &mut TestAppCont
     let view = counter.view.clone();
     counter.step(|_, cx| view.update(cx, |view, cx| view.check_recent(cx)));
     assert!(counter.is_focused("import-first"));
+    counter.press("tab");
+    assert!(counter.is_focused("import-counted"));
     counter.press("tab");
     assert!(counter.is_focused(id));
 }

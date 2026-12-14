@@ -423,7 +423,7 @@ impl Columns {
 /// collapsed, so `Gull  Børstet` is found by typing `Gull Børstet`. Whole
 /// numbers lose their `.0`, so an item number or barcode stored as a number
 /// reads the same as one stored as text.
-fn text(cell: &Data) -> String {
+pub(crate) fn text(cell: &Data) -> String {
     match cell {
         Data::Float(value) if value.fract() == 0.0 => format!("{value:.0}"),
         Data::Int(value) => value.to_string(),
@@ -438,7 +438,7 @@ fn text(cell: &Data) -> String {
 
 /// A location cell as text, with the business system's [`NO_LOCATION`] read
 /// as none.
-fn location(cell: &Data) -> String {
+pub(crate) fn location(cell: &Data) -> String {
     let location = text(cell);
     if location.eq_ignore_ascii_case(NO_LOCATION) {
         String::new()
@@ -449,7 +449,7 @@ fn location(cell: &Data) -> String {
 
 /// A cell as a whole number of units. An empty cell means nothing in stock.
 /// Negative quantities are kept: the business system can show more units out than in.
-fn quantity(cell: &Data) -> Option<i64> {
+pub(crate) fn quantity(cell: &Data) -> Option<i64> {
     match cell {
         Data::Empty => Some(0),
         Data::Int(value) => Some(*value),

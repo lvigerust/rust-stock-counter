@@ -7,7 +7,7 @@
 //! | -------------- | --------------------------------------------------------- |
 //! | this root      | [`Product`], [`Stocktake`], searching, lookup, ordering   |
 //! | [`stock_list`] | Reading and validating the business system's export      |
-//! | [`export`]     | Writing the counted stock list back out as `.xlsx`        |
+//! | [`export`]     | Writing the counted stock list as `.xlsx`, and reading it |
 //! | [`store`]      | Keeping the stocktake in progress on disk                 |
 //! | [`recent`]     | Remembering which stock lists were imported               |
 //! | [`settings`]   | The counter's settings, kept between launches             |
@@ -484,10 +484,11 @@ impl Product {
     /// Records what was counted at `location`, already resolved by the
     /// stocktake, replacing any earlier count there. Zero at an overflow
     /// location removes it, which is how a mistyped one is corrected.
-    fn set_count(&mut self, location: &str, quantity: i64, counted_at: DateTime<Utc>) {
+    /// `counted_at` is `None` when it isn't known.
+    fn set_count(&mut self, location: &str, quantity: i64, counted_at: Option<DateTime<Utc>>) {
         let count = Count {
             quantity,
-            counted_at: Some(counted_at),
+            counted_at,
         };
         if self.is_pick_location(location) {
             self.pick_count = Some(count);
@@ -680,7 +681,7 @@ impl Stocktake {
     /// says.
     pub fn set_count(&mut self, id: ProductId, location: &str, quantity: i64) {
         let location = self.resolve_location(location);
-        self.products[id.0].set_count(&location, quantity, Utc::now());
+        self.products[id.0].set_count(&location, quantity, Some(Utc::now()));
     }
 
     /// Makes `location` the product's pick location, unless it's empty. The

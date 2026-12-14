@@ -1,5 +1,5 @@
 //! The counting window: importing a stock list, counting it and exporting
-//! the result.
+//! the result, or going on from a result exported before.
 //!
 //! This crate is one feature, kept together: the model that keeps the counts,
 //! the view that owns the workflow, the table and dialogs it opens, and the
@@ -38,6 +38,9 @@ actions!(
     [
         /// Replaces the stock list, starting a new stocktake.
         ImportStockList,
+        /// Starts a stocktake from a counted stock list exported before, to
+        /// go on counting where it left off.
+        ImportCountedStockList,
         /// Writes the counted stock list to an Excel file.
         ExportStocktake,
         /// Moves focus to the search field, ready for a scan.

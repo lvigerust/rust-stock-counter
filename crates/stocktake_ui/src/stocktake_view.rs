@@ -50,8 +50,8 @@ use ui::{
 };
 
 use crate::{
-    CONTEXT, ExportStocktake, FocusNext, FocusPrevious, FocusSearch, ImportStockList, OpenSettings,
-    ShowCounting, ShowDifferences, ToggleSidebar,
+    CONTEXT, ExportStocktake, FocusNext, FocusPrevious, FocusSearch, ImportCountedStockList,
+    ImportStockList, OpenSettings, ShowCounting, ShowDifferences, ToggleSidebar,
     product_table::{ProductColumn, ProductTable, ROW_HEIGHT, Scope},
     session::{SaveState, Session, SessionEvent},
     settings::SettingsState,
@@ -672,6 +672,9 @@ impl Render for StocktakeView {
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &ImportStockList, window, cx| {
                 this.import_stock_list(ImportSource::Choose, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ImportCountedStockList, window, cx| {
+                this.import_counted_stock_list(ImportSource::Choose, window, cx)
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| this.open_settings(cx)))
             .on_action(
