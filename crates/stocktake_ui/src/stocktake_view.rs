@@ -351,7 +351,7 @@ impl StocktakeView {
     }
 
     /// Forgets the stocktake in progress, on screen and on disk, back to how
-    /// the app first opens. For testing: nothing asks before the counts go.
+    /// the app first opens. The sidebar's button asks first.
     fn discard_stocktake(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(open) = &self.open else {
             return;

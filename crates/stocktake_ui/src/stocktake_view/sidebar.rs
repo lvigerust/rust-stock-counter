@@ -2,15 +2,15 @@
 //! button that hides it or shows it again, and the edge that resizes it.
 
 use gpui_kit::component::{
-    FocusableExt as _, button::ButtonVariants as _, checkbox::Checkbox, collapsible::Collapsible,
-    separator::Separator,
+    FocusableExt as _, WindowExt as _, button::ButtonVariants as _, checkbox::Checkbox,
+    collapsible::Collapsible, separator::Separator,
 };
 use gpui_kit::{ClickEvent, CursorStyle, DragMoveEvent, Empty, Focusable as _, Pixels, px};
 use stocktake::CountState;
 use ui::{
-    Button, Dropdown, DropdownButton, DropdownItem, DropdownMenu, Label, Sidebar, SidebarBody,
-    SidebarFooter, SidebarHeader, SidebarHeading, SidebarItem, SidebarSection, SidebarSpacer,
-    Spacing, Text, WindowBar, WindowBarItem, prelude::*,
+    AlertActions, Button, Dropdown, DropdownButton, DropdownItem, DropdownMenu, Label, Sidebar,
+    SidebarBody, SidebarFooter, SidebarHeader, SidebarHeading, SidebarItem, SidebarSection,
+    SidebarSpacer, Spacing, StyledDialog as _, Text, WindowBar, WindowBarItem, prelude::*,
 };
 
 use super::{Mode, StocktakeView};
@@ -290,17 +290,54 @@ impl StocktakeView {
         )
     }
 
-    /// Starts over without the stocktake in progress. For testing.
+    /// Starts over without the stocktake in progress, once the counter
+    /// confirms it.
     fn render_discard_button(cx: &mut Context<Self>) -> impl IntoElement + use<> {
         SidebarItem::new()
             .on_click(
                 "discard-stocktake",
-                cx.listener(|this, _, window, cx| this.discard_stocktake(window, cx)),
+                cx.listener(|this, _, window, cx| this.confirm_discard_stocktake(window, cx)),
             )
             .text_sm()
             .text_color(cx.theme().muted_foreground)
             .child(Icon::new(IconName::Trash).small())
             .child(div().min_w_0().truncate().child("Tøm varetelling"))
+    }
+
+    /// Tøm varetelling: asks before the stocktake in progress and its counts
+    /// are deleted, since nothing brings them back.
+    fn confirm_discard_stocktake(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let stocktake = open.session.read(cx).stocktake();
+        let description: SharedString = match stocktake.with_counts_len() {
+            0 => "Varelisten lukkes. Ingen varer har registrert antall ennå.".into(),
+            with_counts => format!(
+                "Det er registrert antall på {with_counts} av {} varer. \
+                 Tellingen slettes og kan ikke hentes tilbake.",
+                stocktake.len()
+            )
+            .into(),
+        };
+        let view = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |dialog, _, cx| {
+            let view = view.clone();
+            dialog
+                .alert_frame(cx)
+                .title("Tømme varetellingen?")
+                .description(description.clone())
+                .footer(
+                    AlertActions::new("Tøm varetelling")
+                        .danger()
+                        .cancel("Avbryt"),
+                )
+                .on_ok(move |_, window, cx| {
+                    view.update(cx, |this, cx| this.discard_stocktake(window, cx))
+                        .ok();
+                    true
+                })
+        });
     }
 
     /// Writes the stocktake to a file, as the menu's Eksporter telling… does.

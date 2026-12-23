@@ -564,6 +564,41 @@ fn the_discard_alert_cancels_and_confirms_with_its_buttons(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn clearing_the_stocktake_asks_first(cx: &mut TestAppContext) {
+    let mut counter = Counter::resume(cx, "clear-alert");
+    counter.input(BURANO.0);
+    counter.press("enter");
+    counter.input("47");
+    counter.press("enter");
+    // Not store_path, which would delete what resume saved.
+    let store = std::env::temp_dir()
+        .join(format!("stocktake-ui-clear-alert-{}", std::process::id()))
+        .join("varetelling.json");
+
+    // The alert slides in, so its buttons are reached from the keyboard.
+    let press = |counter: &mut Counter, button: &'static str| {
+        counter.tab_to(button);
+        counter.press("space");
+    };
+    let open = |counter: &mut Counter| counter.cx.read(|cx| counter.view.read(cx).open.is_some());
+
+    // Avbryt keeps the stocktake, on screen and on disk.
+    counter.click("discard-stocktake");
+    press(&mut counter, "close");
+    assert!(counter.find("alert-confirm").is_none());
+    assert!(open(&mut counter));
+    assert_eq!(counter.counted(BURANO.0), Some(47));
+    assert!(store::load(&store).unwrap().is_some());
+
+    // Confirming deletes it.
+    counter.click("discard-stocktake");
+    press(&mut counter, "alert-confirm");
+    assert!(counter.find("alert-confirm").is_none());
+    assert!(!open(&mut counter));
+    assert!(store::load(&store).unwrap().is_none());
+}
+
+#[gpui_kit::test]
 fn the_export_alert_offers_to_leave_out_the_uncounted(cx: &mut TestAppContext) {
     use calamine::{Reader as _, open_workbook_auto};
 
